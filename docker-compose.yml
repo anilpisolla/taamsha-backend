@@ -1,0 +1,67 @@
+version: "3.9"
+
+# =============================================================
+#  Taamsha Village Portal — Docker Compose (Local Dev Stack)
+#  Starts: PostgreSQL + Spring Boot API
+#
+#  Usage:
+#    docker compose up --build          # build & start everything
+#    docker compose up -d               # run in background
+#    docker compose logs -f api         # tail API logs
+#    docker compose down -v             # stop + remove volumes
+# =============================================================
+
+services:
+
+  # ─── PostgreSQL 15 Database ───────────────────────────────
+  db:
+    image: postgres:15-alpine
+    container_name: taamsha_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB:       taamsha_db
+      POSTGRES_USER:     taamsha_user
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme_in_prod}
+      PGDATA:            /var/lib/postgresql/data/pgdata
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./sql/V1__init_schema.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taamsha_user -d taamsha_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── Spring Boot API ──────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: taamsha_api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL:                 jdbc:postgresql://db:5432/taamsha_db
+      DB_USERNAME:            taamsha_user
+      DB_PASSWORD:            ${DB_PASSWORD:-changeme_in_prod}
+      JWT_SECRET:             ${JWT_SECRET:-replace-with-32-char-secret-key}
+      SERVER_PORT:            8080
+      SPRING_PROFILES_ACTIVE: prod
+      CORS_ORIGINS:           ${CORS_ORIGINS:-http://localhost:3000}
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/api/actuator/health | grep -q UP || exit 1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+
+volumes:
+  pg_data:
+    name: taamsha_pg_data
